@@ -1,0 +1,52 @@
+name: Deploy personal site to Iran
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-site-production
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate static release
+        run: |
+          set -euo pipefail
+          for file in index.html styles.css script.js; do
+            test -s "$file"
+          done
+          test -d assets
+          test -z "$(find index.html styles.css script.js assets -type l -print -quit)"
+          node --check script.js
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import urlsplit, unquote
+
+          class Check(HTMLParser):
+              def handle_starttag(self, tag, attrs):
+                  for key, value in attrs:
+                      if not value or key not in ('src', 'href'):
+                          continue
+                      url = urlsplit(value)
+                      if url.scheme or url.netloc or not url.path or url.path == '/':
+                          continue
+                      path = Path(unquote(url.path).lstrip('/'))
+                      if '..' in path.parts or not path.is_file():
+                          raise SystemExit(f'Missing or invalid site file: {value}')
+
+          Check().feed(Path('index.html').read_text())
+          PY
+      - name: Approve release for server pickup
+        run: echo "The Iran server polls successful master runs for $GITHUB_SHA every two minutes. This result confirms validation only." >> "$GITHUB_STEP_SUMMARY"
